@@ -426,7 +426,7 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
     <button class="x" type="button" id="closeBtn" aria-label="Close">×</button>
     <form id="form" class="paper" novalidate>
       <p class="dear">Dear Fiza &amp; Afridi,</p>
-      <textarea id="fWish" name="wish" aria-label="Your message to the couple" placeholder="Write your wish here…"></textarea>
+      <textarea id="fWish" name="wish" aria-label="Your message to the couple" placeholder="Write your wish here…" maxlength="1000"></textarea>
       <div class="chips" aria-label="Quick wishes">
         <button type="button" class="chip" data-w="Barakallahu lakuma wa baraka alaikuma wa jama'a bainakuma fi khair."><span class="ar" lang="ar">بارك الله لكما</span></button>
         <button type="button" class="chip" data-w="Mabrook! Wishing you both a lifetime of love, laughter and barakah.">Mabrook!</button>
@@ -434,7 +434,9 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
         <button type="button" class="chip" data-w="So happy for you both! Wishing you a beautiful new beginning together.">So happy for you</button>
       </div>
       <p class="sign">With love,</p>
-      <input id="fName" name="name" autocomplete="name" placeholder="Your name" aria-label="Your name">
+      <input id="fName" name="name" autocomplete="name" placeholder="Your name" aria-label="Your name" maxlength="80">
+      <input id="fExtra" name="fx7" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px">
+      <p id="fErr" role="alert" hidden style="margin:16px 0 0;color:#a93226">Sorry, your wish could not be sent. Please check your internet and tap send again.</p>
       <button class="btn" type="submit" id="sendBtn">Send my wish</button>
     </form>
     <div id="thanks" role="status">
@@ -453,6 +455,8 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
      WHATSAPP: the couple's number with country code, digits only (e.g. "9715XXXXXXXX").
      When set, each RSVP opens WhatsApp with the reply pre-filled to this number. */
   const WHATSAPP = "";
+  /* Wishes are saved to the Google Sheet through this address */
+  const WISH_URL = "https://script.google.com/macros/s/AKfycbzpYxWZvhKTm1KBFqkxfN3r4dXcBvftf10pnxuSncVXexZ5CBIJ2iu_pSdFxFf13WrtjQ/exec";
   /* 18 Jan 2027, 11:00 AM India time (UTC+5:30) */
   const WEDDING = new Date(Date.UTC(2027, 0, 18, 5, 30, 0));
 
@@ -701,13 +705,24 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
   addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
   form.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => { wishBox.value = c.dataset.w; wishBox.focus(); }));
 
-  form.addEventListener("submit", e => {
+  let sending = false;
+  form.addEventListener("submit", async e => {
     e.preventDefault();
+    if (sending) return;
     const wish = wishBox.value.trim();
     if (!wish) { wishBox.focus(); wishBox.placeholder = "Write a little wish first…"; return; }
     if (!nameBox.value.trim()) { nameBox.focus(); nameBox.classList.add("err"); nameBox.placeholder = "Please add your name"; return; }
     const who = nameBox.value.trim();
     const lines = ["Dear Fiza & Afridi,", "", wish, "", "With love,", who].join("\n");
+    const btn = document.getElementById("sendBtn"), err = document.getElementById("fErr");
+    sending = true; err.hidden = true; btn.disabled = true; btn.textContent = "Sending…";
+    let saved = false;
+    try {
+      const r = await fetch(WISH_URL, { method: "POST", body: new URLSearchParams({ name: who, wish, website: document.getElementById("fExtra").value }) });
+      saved = (await r.json()).ok === true;
+    } catch (_) {}
+    sending = false; btn.disabled = false; btn.textContent = "Send my wish";
+    if (!saved) { err.hidden = false; return; }
     form.classList.add("fly");
     setTimeout(() => {
       form.style.display = "none";
