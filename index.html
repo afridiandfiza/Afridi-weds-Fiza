@@ -251,13 +251,13 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
   </div>
 </section>
 
-<!-- ============ MESSAGE (pinned, words light up) ============ -->
+<!-- ============ MESSAGE (words light up as it scrolls by) ============ -->
 <style>
-#msg{padding:0;height:185vh;background:linear-gradient(var(--bg),var(--bg2))}
-#msg .pin{position:sticky;top:0;height:100svh;display:grid;place-items:center;padding:20px;overflow:hidden}
+#msg{padding:0;background:linear-gradient(var(--bg),var(--bg2))}
+#msg .pin{position:relative;min-height:100svh;display:grid;place-items:center;padding:20px;overflow:hidden}
 #msg .lead{margin:0;font-family:"Cormorant Garamond",serif;font-size:clamp(28px,5.6vw,46px);line-height:1.3}
-#msg .w{--o:0;color:rgba(245,239,224,calc(.14 + .86 * var(--o)))}
-#msg .w.hl{color:rgba(241,216,154,calc(.14 + .86 * var(--o)));text-shadow:0 0 18px rgba(212,175,97,calc(.45 * var(--o)));font-style:italic}
+#msg .w{opacity:.14;color:var(--ivory)}
+#msg .w.hl{color:var(--gold2);text-shadow:0 0 18px rgba(212,175,97,.45);font-style:italic}
 .leaf{position:absolute;width:clamp(90px,18vw,170px);opacity:.25;color:var(--gold)}
 .leaf.l{left:-14px;top:14%}.leaf.r{right:-14px;bottom:12%}
 </style>
@@ -482,20 +482,24 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
   ).join(" ");
   const words = [...lead.querySelectorAll(".w")];
   /* smooth word lighting: eases toward scroll position, each word fades over a soft 4-word gradient */
-  let msgTarget = 0, msgCur = 0, msgRaf = 0;
-  const FADE = 4;
+  let msgTarget = 0, msgCur = 0, msgRaf = 0, msgT = 0;
+  const FADE = 6;
+  const lit = words.map(() => -1);
   const paintWords = () => {
     const head = msgCur * (words.length + FADE);
     words.forEach((w, i) => {
-      const o = Math.min(1, Math.max(0, (head - i) / FADE));
-      w.style.setProperty("--o", o.toFixed(3));
+      const k = clamp((head - i) / FADE, 0, 1);
+      const o = Math.round((.14 + .86 * k * k * (3 - 2 * k)) * 200) / 200;
+      if (o !== lit[i]) { lit[i] = o; w.style.opacity = o; }   /* only touch words that changed */
     });
   };
-  const glide = () => {
-    msgCur += (msgTarget - msgCur) * .12;
+  /* time-based easing, so it feels the same on 60Hz and 120Hz phones */
+  const glide = t => {
+    const dt = msgT ? Math.min(50, t - msgT) : 16; msgT = t;
+    msgCur += (msgTarget - msgCur) * (1 - Math.exp(-dt / 140));
     if (Math.abs(msgTarget - msgCur) < .0005) msgCur = msgTarget;
     paintWords();
-    msgRaf = msgCur === msgTarget ? 0 : requestAnimationFrame(glide);
+    if (msgCur === msgTarget) { msgRaf = 0; msgT = 0; } else msgRaf = requestAnimationFrame(glide);
   };
 
   /* canvas: sparkles, falling gold petals, confetti bursts */
@@ -518,17 +522,23 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
       bits.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 4, w: Math.random() * 7 + 4, h: Math.random() * 4 + 2, r: Math.random() * 6.28, vr: (Math.random() - .5) * .3, c: cols[i % cols.length], life: 1 });
     }
   };
-  size(); addEventListener("resize", size);
+  /* sparkle glow drawn once and reused (live canvas shadows are slow on phones) */
+  const glow = document.createElement("canvas"); glow.width = glow.height = 64;
+  { const g = glow.getContext("2d"), rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, "rgba(241,216,154,1)"); rg.addColorStop(.2, "rgba(241,216,154,.9)"); rg.addColorStop(.32, "rgba(212,175,97,.35)"); rg.addColorStop(1, "rgba(212,175,97,0)");
+    g.fillStyle = rg; g.fillRect(0, 0, 64, 64); }
+  /* phones fire resize when the address bar hides: ignore those so sparkles don't jump mid-scroll */
+  size(); addEventListener("resize", () => { if (innerWidth !== W || Math.abs(innerHeight - H) > 160) size(); });
   const draw = () => {
     cx.clearRect(0, 0, W, H);
-    cx.shadowBlur = 6; cx.shadowColor = "rgba(212,175,97,.8)";
     dots.forEach(d => {
       d.y -= d.v; d.p += .02;
       if (d.y < -5) { d.y = H + 5; d.x = Math.random() * W; }
-      cx.beginPath(); cx.arc(d.x + Math.sin(d.p) * 6, d.y, d.r, 0, 6.283);
-      cx.fillStyle = "rgba(241,216,154," + (.35 + Math.sin(d.p) * .35).toFixed(2) + ")"; cx.fill();
+      const g = d.r * 4;
+      cx.globalAlpha = .35 + Math.sin(d.p) * .35;
+      cx.drawImage(glow, d.x + Math.sin(d.p) * 6 - g, d.y - g, g * 2, g * 2);
     });
-    cx.shadowBlur = 0;
+    cx.globalAlpha = 1;
     petals.forEach((p, i) => {
       p.y += p.v; p.sw += .015; p.a += p.sp;
       if (p.y > H + 20) petals[i] = newPetal(false);
@@ -621,46 +631,54 @@ section{position:relative;padding:clamp(90px,15vh,150px) 20px;text-align:center}
   /* scroll-linked motion */
   const bar = document.getElementById("bar");
   const heroIn = document.getElementById("heroIn");
-  const msg = document.getElementById("msg");
   const card = document.getElementById("card");
   const arch = document.getElementById("archS");
   const archPaths = [...arch.querySelectorAll("path")];
   archPaths.forEach(p => { const l = p.getTotalLength(); p.style.strokeDasharray = l; p.style.strokeDashoffset = l; p.dataset.l = l; });
   const par = [...document.querySelectorAll("[data-par]")];
+  /* positions are measured once (and again when the layout changes), never during scrolling */
+  const pageTop = el => { let t = 0; while (el) { t += el.offsetTop; el = el.offsetParent; } return t; };
+  let vh = 1, max = 1, leadTop = 0, leadH = 0, cardTop = 0, parTop = [];
+  const measure = () => {
+    vh = innerHeight;
+    max = document.documentElement.scrollHeight - vh;
+    leadTop = pageTop(lead); leadH = lead.offsetHeight;
+    cardTop = pageTop(card);
+    parTop = par.map(el => pageTop(el.closest("section")));
+  };
   let ticking = false;
   const update = () => {
     ticking = false;
-    const vh = innerHeight, y = scrollY;
-    const max = document.documentElement.scrollHeight - vh;
+    const y = scrollY;
     bar.style.transform = "scaleX(" + (max > 0 ? y / max : 0).toFixed(4) + ")";
-    if (reduce) { words.forEach(w => w.style.setProperty("--o", 1)); archPaths.forEach(p => p.style.strokeDashoffset = 0); return; }
+    if (reduce) { words.forEach(w => w.style.opacity = 1); archPaths.forEach(p => p.style.strokeDashoffset = 0); return; }
 
     /* hero drifts up, shrinks and fades */
     const hp = clamp(y / vh, 0, 1);
     heroIn.style.transform = "translateY(" + (hp * -90).toFixed(1) + "px) scale(" + (1 - hp * .12).toFixed(3) + ")";
     heroIn.style.opacity = (1 - hp * 1.1).toFixed(3);
 
-    /* message words light up while pinned */
-    const mr = msg.getBoundingClientRect();
-    msgTarget = clamp((vh * .2 - mr.top) / ((mr.height - vh) * .85 + vh * .2), 0, 1);
-    if (!msgRaf) msgRaf = requestAnimationFrame(glide);
+    /* message words light up as the quote rises from the bottom of the screen to the middle */
+    msgTarget = clamp((vh * .85 - (leadTop - y)) / (vh * .25 + leadH), 0, 1);
+    if (!msgRaf && msgTarget !== msgCur) msgRaf = requestAnimationFrame(glide);
 
     /* arch draws, card tilts upright */
-    const cr = card.getBoundingClientRect();
-    const cp = clamp((vh - cr.top) / (vh * .75), 0, 1);
+    const cp = clamp((vh - (cardTop - y)) / (vh * .75), 0, 1);
     archPaths.forEach(p => p.style.strokeDashoffset = (p.dataset.l * (1 - cp)).toFixed(1));
     card.style.transform = "rotateX(" + ((1 - cp) * 45).toFixed(2) + "deg) scale(" + (.85 + cp * .15).toFixed(3) + ")";
     card.style.opacity = (.2 + cp * .8).toFixed(3);
 
     /* leaves parallax */
-    par.forEach(el => {
-      const r = el.closest("section").getBoundingClientRect();
-      el.style.translate = "0 " + ((r.top) * parseFloat(el.dataset.par)).toFixed(1) + "px";
+    par.forEach((el, i) => {
+      el.style.translate = "0 " + ((parTop[i] - y) * parseFloat(el.dataset.par)).toFixed(1) + "px";
     });
   };
   addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
-  addEventListener("resize", update);
-  update();
+  const relayout = () => { measure(); update(); };
+  addEventListener("resize", relayout);
+  addEventListener("load", relayout);
+  if ("ResizeObserver" in window) new ResizeObserver(relayout).observe(document.body);
+  relayout();
 
   /* countdown with flip */
   const pad = n => String(n).padStart(2, "0");
